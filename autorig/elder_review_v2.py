@@ -1,0 +1,60 @@
+from PIL import Image,ImageDraw,ImageFont
+from pathlib import Path
+import subprocess
+D=Path(__file__).resolve().parent.parent/'workspace/autorig'
+dest=D/'elder-v2'
+font=ImageFont.truetype('/System/Library/Fonts/Supplemental/Arial Bold.ttf',18)
+keys=['Attack_1','Attack_2','S1_Gong','S1_Tung']
+import json,math,tempfile
+world={}
+for version in ['elder-v2']:
+ base=D/version/'31'/'rig'
+ with tempfile.TemporaryDirectory() as t:
+  file=Path(t)/'frames.json'
+  subprocess.run(['node',str(Path(__file__).with_name('check04.mjs')),str(base),str(file)],check=True)
+  world[version]=([b['name'] for b in json.loads(base.with_suffix('.json').read_text())['bones']],json.loads(file.read_text()))
+chains=[('Râu','#f89898','beard beardTip'),('Thân','#ffffff','hip body head'),('Áo','#f89898','train coat front'),('Tóc','#ef99ff','head hair locks'),('Tay trái','#71edac','armL elbowL wristL'),('Tay trượng','#ffc361','armR elbowR wristR'),('Chân gần','#63acff','leg0 shin0 foot0'),('Chân xa','#49f7ff','leg1 shin1 foot1')]
+def bones():
+ names,data=world[folder]
+ pos=dict(zip(names,data[key]['frames'][int(f.stem)][1]))
+ def pt(n,x=0,y=0):
+  X,Y,_,a=pos[n];c=math.cos(a);s=math.sin(a)
+  return (j*500+(118+.343*(X+x*c-y*s))*500/342,26+(220.1-.343*(Y+x*s+y*c))*348/238)
+ for n in ['leg0','leg1','armL','armR']:
+  draw.line([pt('hip'),pt(n)],fill='#a5acbf',width=1)
+ for n in ('beard',):
+  a,b=pt(n),pt('beardTip')
+  draw.line([a,b],fill='#f89898',width=3)
+  for x,y in (a,b):draw.ellipse((x-3,y-3,x+3,y+3),fill='#f89898',outline='#151b2a')
+ for label,color,chain in chains:
+  points=[pt(n) for n in chain.split() if n in pos]
+  if 'foot' in chain:points.append(pt(chain.split()[-1],28,-12))
+  if 'armR' in chain:
+   draw.line([pt('blade',0,175),pt('blade',0,-190)],fill=color,width=2)
+  draw.line(points,fill='#0d1222',width=5)
+  draw.line(points,fill=color,width=3)
+  for x,y in points[:3]:draw.ellipse((x-4,y-4,x+4,y+4),fill=color,outline='#111623',width=2)
+groups={'Skill2':['S2_Gong','S2_Tung'],'Die':['Die']}
+for name,keys in groups.items():
+ panels=[('elder-v2','V2  •  Xương',''),('elder-v2','V2  •  Thành phẩm','')]
+ p=subprocess.Popen(['ffmpeg','-loglevel','error','-y','-f','rawvideo','-pixel_format','rgb24','-video_size','1000x420','-framerate','50','-i','-','-vf','split[a][b];[a]palettegen[p];[b][p]paletteuse=dither=bayer:bayer_scale=4',str(dest/(name+'.gif'))],stdin=subprocess.PIPE)
+ for key in keys:
+  for f in sorted((dest/'31'/key).glob('*.webp')):
+   im=Image.new('RGB',(1000,420),'#181e2d');draw=ImageDraw.Draw(im)
+   for j,(folder,label,prefix) in enumerate(panels):
+    with Image.open(D/folder/'31'/(prefix+key)/f.name) as a:im.paste(a.crop((106,132,448,370)).resize((500,348),Image.Resampling.LANCZOS),(j*500,26))
+    draw.text((250+j*500,20),label,font=font,fill=['#b9c4da','#ffb482'][j],anchor='mm')
+    if j==0:bones()
+   if name:
+    for i,(label,color,_) in enumerate(chains):draw.text((46+i*101,398),label,fill=color,font=font,anchor='mm')
+    if key=='Move' and f.stem=='006':im.save(dest/'Rig.png')
+   draw.text((910,398),key+'   /   1×',font=font,fill='#fff2e3',anchor='mm')
+   p.stdin.write(im.tobytes())
+ p.stdin.close();assert p.wait()==0
+ with Image.open(dest/(name+'.gif')) as a:
+  print(name,a.n_frames);a.seek(a.n_frames-1);a.load()
+
+
+
+for tag in groups:
+ subprocess.run(['ffmpeg','-v','error','-y','-i',str(dest/(tag+'.gif')),'-vf','crop=500:372:500:0,split[a][b];[a]palettegen[p];[b][p]paletteuse=dither=bayer',str(dest/(tag+'-Final.gif'))],check=True)

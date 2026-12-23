@@ -1,0 +1,24 @@
+<!doctype html><html lang="vi"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>VS AutoRig · Duyệt BossStory</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0b1120;color:#edf1ff;font:16px system-ui,sans-serif}main{max-width:1460px;margin:auto;padding:4vw 3vw}small{color:#68e6c4;font:bold 13px monospace;letter-spacing:2px}h1{font-size:clamp(25px,3vw,42px);margin:10px 0 24px}nav,footer{display:flex;gap:8px;flex-wrap:wrap;align-items:center}button,select{font:inherit;color:inherit;border:1px solid #35425d;background:#151f33;border-radius:9px;padding:10px 13px;cursor:pointer}button:hover{border-color:#68e6c4}button.active{background:#72e8c8;color:#0b2527;border-color:transparent}section{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:14px;margin:18px 0}article{border:1px solid #303e54;background:#181e2d;border-radius:15px;overflow:hidden}h3{padding:18px 17px 0;margin:0}img{display:block;width:100%;aspect-ratio:448/385}p{color:#abb9ce;line-height:1.6}article p{font-size:13px;background:#131b2c;margin:0;padding:12px 16px}input{flex:1;min-width:120px;accent-color:#72e8c8}output{font:14px monospace;color:#93eed6}#go{min-width:125px}
+</style>
+<main><small>VS AUTORIG &nbsp; / &nbsp; 0.4</small><h1>Duyệt chuyển động BossStory</h1>
+<nav id="tabs"></nav><section id="cards"></section><footer><button id="go">Tạm dừng</button><button id="prev" aria-label="Khung trước">◀</button><button id="next" aria-label="Khung sau">▶</button><input id="bar" aria-label="Khung hình" type="range" min="0" value="0"><output id="count"></output><select id="rate" aria-label="Tốc độ"><option value=".25">0,25×</option><option value=".5">0,5×</option><option selected value="1">1×</option><option value="1.5">1,5×</option></select></footer>
+<p id="info"></p><p>Chọn một động tác để xem các boss cùng nhịp. Dùng phím cách để dừng hoặc phát, phím ← và → để xem từng khung. Bản duyệt phát lặp cả các chiêu chỉ chạy một lần trong game.</p></main>
+<script>
+const db=/*DATA*/, $=id=>document.getElementById(id),items=Object.entries(db), labels={Idle:'Đứng',Move:'Di chuyển',Attack_1:'Đòn 1',Attack_2:'Đòn 2',S1_Gong:'Gồng 1',S1_Tung:'Tung 1',S2_Gong:'Gồng 2',S2_Tung:'Tung 2',Die:'Gục ngã'};
+for(let [id,o] of items){let a=document.createElement('article');a.innerHTML='<h3></h3><img alt=""><p></p>';a.querySelector('h3').textContent=id+' · '+o.name;$('cards').append(a);o.pic=a.querySelector('img');o.desc=a.querySelector('p')}
+let k,idx=-1,len,elapsed=0,last=0,playing=true,duration;
+function frame(i){i=(i+len)%len;if(i===idx)return;idx=i;$('bar').value=i;$('count').value=(i+1)+' / '+len;for(let [,o] of items){let a=o.actions[k];if(a){let chosen=o.cache[Math.floor(i*a.images.length/len)];if(o.pic!==chosen){o.pic.replaceWith(chosen);o.pic=chosen}}}}
+function play(b){playing=b;$('go').textContent=b?'Tạm dừng':'Phát'}
+function select(key){k=key;let a=items.find(([,o])=>o.actions[k])[1].actions[k];len=a.images.length;duration=a.duration*1000;elapsed=0;idx=-1;$('bar').max=len-1;for(let btn of $('tabs').children)btn.classList.toggle('active',btn.dataset.k===k);
+for(let [,o] of items){let c=o.actions[k];o.cache=c?c.images.map(s=>{let im=new Image();im.src="data:image/webp;base64,"+s;return im}):[];o.pic.hidden=!c;o.desc.textContent=c?c.clip+' · '+c.duration+' s':'Không có trong controller'}
+$('info').textContent=k+'  ·  '+(a.mode==='rig'?'Chuyển động bằng xương':'Dáng FBF gốc kết hợp xương')+'  ·  '+(a.loop?'Lặp trong game':'Một lượt trong game');frame(0);play(true)}
+for(let key of new Set([...Object.keys(labels),...items.flatMap(([,o])=>Object.keys(o.actions))])){if(!items.some(([,o])=>o.actions[key]))continue;let b=document.createElement('button');b.textContent=labels[key]||key;b.dataset.k=key;b.onclick=()=>select(key);$('tabs').append(b)}
+function seek(i){play(false);frame(i);elapsed=duration*idx/len}
+$('go').onclick=()=>play(!playing);$('bar').oninput=e=>seek(+e.target.value);$('prev').onclick=()=>seek(idx-1);$('next').onclick=()=>seek(idx+1);
+onkeydown=e=>{if(['INPUT','SELECT','BUTTON'].includes(e.target.tagName))return;if(e.code==='Space'){e.preventDefault();play(!playing)}if(e.key==='ArrowRight')seek(idx+1);if(e.key==='ArrowLeft')seek(idx-1)}
+function tick(t){if(playing){elapsed=(elapsed+Math.min(t-last,80)*Number($('rate').value))%(duration+(k==="Die"?850:0));frame(Math.min(len-1,Math.floor(elapsed*len/duration)))}last=t;requestAnimationFrame(tick)}
+select('Move');requestAnimationFrame(tick)
+</script></html>

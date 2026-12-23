@@ -1,0 +1,338 @@
+from standard import *
+from math import *
+from PIL import ImageDraw
+D=ROOT.parent/'workspace/autorig/batch6'
+def rot(x,y,a):
+ c,s=cos(radians(a)),sin(radians(a));return complex(x*c-y*s,x*s+y*c)
+def E(t):
+ t=min(1,max(0,t));return t*t*(3-2*t)
+def run(n):
+ out=D/str(n);out.mkdir(exist_ok=True,parents=True)
+ wolf=n==59;herb=n==56;fire=False
+ tex=Image.new('RGBA',(2048,2048)); atlas='rig.png\nsize:2048,2048\nfilter:Linear,Linear\npma:false\n'
+ tiles={}
+ def tile(name,img):
+  nonlocal atlas
+  x,y=len(tiles)%4*510+3,len(tiles)//4*510+3
+  img=img.crop(img.getchannel('A').point(lambda x:255 if x>(0 if name=="flare" else 75) else 0).getbbox());tex.paste(img,(x,y));tiles[name]=img.size
+  atlas+=f'{name}\nbounds:{x},{y},{img.width},{img.height}\n'
+ if not fire:
+  sheet=Image.open(f'parts{n}.png').convert('RGBA')
+  for i,k in enumerate('head chest coat arm fist weapon thigh shin foot'.split()):
+   j=i%3;l=i//3;xs=[0,418,(770 if wolf else 790) if l==1 else (783 if n==52 and l==0 else 830),1254]
+   img=sheet.crop((xs[j],l*418,xs[j+1],l*418+418))
+   if k in ('chest','coat','arm','fist','head','weapon','thigh','foot','shin'):
+    mask=np.array(img)[:,:,3]
+    count,labels,stats,_=cv2.connectedComponentsWithStats((mask>75).astype('uint8'))
+    x,y,w,h,_=stats[1+np.argmax(stats[1:,4])]
+    img=img.crop((x,y,x+w,y+h))
+   if k=='fist':
+    img=img.crop(img.getchannel('A').point(lambda a:255 if a>75 else 0).getbbox())
+    tile('sleeve',img.crop((0,0,img.width,int(img.height*(.77 if n==52 else .65)))))
+    img=img.crop((0,int(img.height*(.71 if n==52 else .55)),img.width,img.height))
+   tile(k,img)
+ if wolf:
+  flag=Image.open('flag_source59.png').convert('RGBA')
+  stencil=Image.new('L',flag.size)
+  ImageDraw.Draw(stencil).polygon([(int(x*500/360),int(y*500/360)) for x,y in [(42,70),(119,70),(126,121),(92,152),(73,151),(43,181)]],255)
+  flag.putalpha(Image.fromarray(np.minimum(np.asarray(stencil),np.asarray(flag)[:,:,3])))
+  tile('banner',flag)
+ for k in (['flare','arc','dust'] if wolf else ['flare','arc']):
+  im=Image.new('RGBA',(240,240));g=ImageDraw.Draw(im);color=['#50e5fd','#ffaa23','#ed5835'][[52,56,59].index(n)]
+  if k=='arc':
+   for j in range(16):g.arc((5+j,6+j,234-j,234-j),-88+j*2,88-j*2, color if j<11 else '#fff7b8',3)
+  elif k=='dust':g.polygon([(20,190),(110,20),(220,104),(155,211)],color);g.polygon([(20,190),(110,20),(120,110)],'#fff6ae')
+  else:
+   for j in range(115,0,-1):g.ellipse((120-j,120-j,120+j,120+j),tuple(bytes.fromhex(color[1:]))+(int(255*(1-j/115)**2),))
+   g.ellipse((110,110,130,130),'#fff5bf')
+  tile(k,im)
+ for name in (['shock','ray'] if wolf else ['shock','flameV','ray']):
+  im=Image.new('RGBA',(240,240));g=ImageDraw.Draw(im)
+  for i,c in enumerate([color,'#ffa120' if fire else '#ffcb72' if wolf else '#df95ff','#fff6c7']):
+   if name=='shock':g.ellipse((5+i*5,5+i*5,235-i*5,235-i*5),outline=c,width=7)
+   if name=='ray':g.polygon([(4,120),(162,56+i*23),(233,120),(162,184-i*23)],c)
+   if name=='flameV':
+    def flame(x,y):return (120+(x-120)*(1-i*.26),225+(y-225)*(1-i*.26))
+    g.polygon([flame(x,y) for x,y in [(120,234),(43,212),(18,152),(47,173),(42,80),(85,129),(144,4),(150,104),(190,71),(181,149),(226,123),(202,201)]],c)
+  tile(name,im)
+ tex.save(out/'rig.png');(out/'rig.atlas.txt').write_text(atlas)
+ skin={};r=dict(skeleton=dict(hash=f'm6-{n}-1',spine='4.2.40'),bones=[dict(name='root')],slots=[],skins=[dict(name='default',attachments=skin)],animations={})
+ qa={}
+ for action,N in dict(Idle=80,Move=62 if wolf else 56,Attack_1=44,Attack_2=48,Skill1=80,Skill2=80,Skill3=80,Skill4=80,Die=90).items():
+  qa[action]=dict(duration=N/50,loop=action in ['Idle','Move'],mode='spine')
+  anim=r['animations'][action]=dict(bones={},slots={})
+  for f in range(N+1):
+   init=action=='Idle' and f==0;P={'root':(0j,0)}
+   def bone(k,parent,z,a=0):
+    P[k]=(z,a);o,b=P[parent];u=(z-o)*rot(1,0,-b)
+    if init:r['bones'].append(dict(name=k,parent=parent))
+    track=anim['bones'].setdefault(k,dict(translate=[],rotate=[]))
+    track['translate'].append(dict(time=f/50,x=round(u.real,4),y=round(u.imag,4)))
+    track['rotate'].append(dict(time=f/50,value=round(a-b,4)))
+   def slot(k,part,w,h,x=.5,y=.5,alpha=1):
+    if init:
+     r['slots'].append(dict(name=k,bone=k,attachment=part))
+     L,T=-w*x,h*y
+     skin[k]={part:dict(type='mesh',uvs=[0,0,1,0,1,1,0,1],triangles=[0,1,2,2,3,0],vertices=[L,T,L+w,T,L+w,T-h,L,T-h],hull=4,width=w,height=h)}
+    anim['slots'][k]=anim['slots'].get(k,dict(alpha=[]))
+    anim['slots'][k]['alpha'].append(dict(time=f/50,value=round(alpha,4)))
+   def ease(a,b):return E((f-a)/(b-a))
+   def pulse(a,b,c,d):return ease(a,b)-ease(c,d)
+   walk=action=='Move';die=action=='Die';skill=action.startswith('Skill');attack=action.startswith('Attack');on=attack or skill
+   move=int(action[-1])+1 if skill else int(action[-1])-1 if attack else 0
+   t=tau*f/N;q=sin(t);h=sin(t*2) if walk else q
+   kneel=ease(6,29) if die else 0;fall=ease(29,54) if die else 0
+   hit=39 if skill else 22 if wolf else 18
+   wind=pulse(0,hit-11,hit-10,hit) if on else 0
+   strike=pulse(hit-10,hit,hit+14 if skill else hit+4,N) if on else 0
+   surge=strike
+   if not fire:
+    # absolute joint targets converted to local bone transforms
+    hip=complex(-17*wind+30*surge-81*fall,124+1*h-8*wind-12*strike-52*kneel-(8 if wolf else 27)*fall)
+    if attack or skill:
+     # Set the centre of mass behind the leading knee.
+     hip=complex(-12*wind+(40 if skill else 30)*strike,124+h-9*wind-(13 if skill else 10)*strike)
+    if walk:hip=complex(0,123-3.6*cos(2*t))
+    lean=9*wind-16*strike-17*kneel-61*fall+(1.5*h if not die else 0)
+    if on:
+     lean+=(-14 if wolf and move==3 else 8 if move==4 else 0)*strike
+    bone('hip','root',hip)
+    chest=hip+rot(0,5,lean);bone('body','hip',chest,lean)
+    if wolf:
+     bone('flag','body',chest+rot(-39,74,lean),lean+6*sin(t-.3)+12*strike)
+     slot('flag','banner',99,125,.91,1.04)
+    for i in [1,0]:
+     sign=2*i-1;u=(f/N+.5*i)%1
+     base=sign*(4 if walk else 19)
+     a=hip+rot(base,0,-45*fall)
+     toe=0
+     if walk:
+      swing=max(0,2*u-1)
+      stride=36 if wolf else 32
+      x=base+stride*(1-4*u if u<=.5 else -cos(pi*swing))
+      lift=(14 if wolf else 11)*sin(pi*swing)**2
+      toe=-21*sin(2*pi*swing)*sin(pi*swing)
+      b=complex(x,17+lift)
+     else:
+      b=complex(sign*(38 if wolf else 34)+((37 if skill else 25) if i else 0)*strike,17)
+      if attack or skill:
+       if i:
+        release=53 if skill else hit+4
+        step=ease(hit-10,hit-1)-ease(release+2,N)
+        lift=sin(pi*step)**2
+        toe=-8*lift*cos(pi*step)
+        b=complex(34+(63 if skill else 49)*step,17+12*lift)
+       else:
+        # Rotate the trailing boot about its contact patch, not the ankle.
+        toe=-(7 if skill else 5)*strike
+        b=complex(-11,0)-rot(23,-17,toe)
+      if die:
+       b=complex(b.real-(18 if i else 45)*kneel-(167 if i else 111)*fall,17+21*kneel+3*fall)
+       toe=-44*kneel
+     diff=b-a;L=55
+     if abs(diff)>109.9:
+      a+=diff*(1-109.9/abs(diff));diff=b-a
+     knee=(a+b)/2+1j*diff/abs(diff)*sqrt(max(0,L*L-abs(diff)**2/4))
+     def angle(v):return degrees(atan2(v.real,-v.imag))
+     if die:
+      # Fold the femur forward and tuck the shin under the thigh.
+      a=hip+rot(base,0,-24*fall)
+      h0=angle(knee-a);h1=angle(b-knee)
+      targetY=26 if wolf else 23
+      bend=degrees(acos(min(1,max(-1,(a.imag-targetY)/55))))
+      mix=ease(6,24)
+      knee=a+rot(0,-55,h0*(1-mix)+bend*mix)
+      tucked=-90-degrees(asin((38-targetY)/55))
+      b=knee+rot(0,-55,h1*(1-mix)+tucked*mix)
+      toe=-45*kneel
+     thigh,shin,foot=[k+str(i) for k in ['thigh','shin','foot']]
+     bone(thigh,'hip',a,angle(knee-a));bone(shin,thigh,knee,angle(b-knee));bone(foot,shin,b,toe)
+     slot(thigh,'thigh',60 if wolf else 43,81,.5,.15);slot(shin,'shin',34,73,.5,.18)
+     # The sole stays on the foot bone. Fit the upper to the shin axis.
+     slot(foot,'foot',53 if wolf else 43,28,.30,11/28)
+     mesh=skin[foot]['foot']
+     rows=[(.21,11),(.30,8),(.40,5),(.50,1),(.61,-4),(.78,-10),(1,-17)]
+     if init:
+      verts=[];uv=[];tri=[]
+      for row,(v,y) in enumerate(rows):
+       for u in (0,1):
+        verts.extend([(u-.295)*(53 if wolf else 43),y]);uv.extend([u,v])
+       m=row*2
+       if m:tri.extend([m-2,m-1,m+1,m-2,m+1,m])
+      mesh.update(vertices=verts,uvs=uv,triangles=tri,hull=0)
+     deform=anim.setdefault('attachments',{}).setdefault('default',{}).setdefault(foot,{'foot':{'deform':[]}})['foot']['deform']
+     rel=(knee-b)*rot(1,0,-toe)
+     slope=max(-1.15,min(1.15,rel.real/max(1,rel.imag)))
+     offset=[]
+     for v,y in rows:
+      shift=max(0,y)*slope
+      for u in (0,1):
+       offset.extend([round(shift+(u-.295)*43*.08*E((y+2)/10),4),0])
+     deform.append(dict(time=f/50,vertices=offset))
+
+    neck=chest+rot(0,91 if wolf else 96,lean)
+    bone('neck','body',neck,lean)
+    bone('head','neck',neck+rot(4 if wolf else -3,-7 if wolf else -4,lean),lean*.76-13*kneel-7*fall)
+    bone('skirt','hip',hip+12j+3j*fall,6*sin(t-.6) if walk else 12*strike-6*wind-17*kneel-56*ease(33,61)*fall)
+    for i in [1,0]:
+     if i==0:
+      slot('body','chest',128 if wolf else 100,119 if wolf else 125,.5,.91)
+      slot('skirt','coat',157 if wolf else 150,85,.5,.07)
+      mesh=skin['skirt']['coat']
+      if init:
+       uv=[];verts=[];tri=[]
+       for row in range(6):
+        for col in range(6):
+         u,v=col/5,row/5;uv.extend([u,v]);verts.extend([(u-.5)*(157 if wolf else 150),(.07-v)*85])
+         idx=6*row+col
+         if row*col:tri.extend([idx-7,idx-6,idx,idx-7,idx,idx-1])
+       mesh.update(uvs=uv,vertices=verts,triangles=tri,hull=0)
+      if die:
+       deform=anim['attachments']['default'].setdefault('skirt',{'coat':{'deform':[]}})['coat']['deform']
+       offset=[];pos,ang=P['skirt'];R=rot(1,0,ang)
+       for index in range(36):
+        x,y=mesh['vertices'][2*index:2*index+2];u=index%6/5;v=(index//6)/5
+        local=complex(x*(1-.31*fall*v),y*(1-.17*kneel+.32*fall))
+        p=pos+R*local
+        p+=complex(-12*v*fall,(-19*v*v+5*sin(3*pi*u)*v)*fall+9*v*pulse(38,49,50,65))
+        if p.imag<20:p=complex(p.real,3+17*exp((p.imag-20)/17))
+        delta=(p-pos)/R-complex(x,y);offset.extend([round(delta.real,3),round(delta.imag,3)])
+       deform.append(dict(time=f/50,vertices=offset))
+      slot('head','head',175 if wolf else 169 if n==52 else 143,143,.5 if wolf else .68,.9 if wolf else .70 if n==52 else .53)
+      if not wolf:
+       mesh=skin['head']['head']
+       if init:
+        x,y=mesh['vertices'][:2];uv=[];verts=[];tri=[]
+        for row in range(6):
+         for col in range(7):
+          u,v=col/6,row/5;uv.extend([u,v]);verts.extend([x+mesh['width']*u,y-143*v])
+          idx=row*7+col
+          if row*col:tri.extend([idx-8,idx-7,idx,idx-8,idx,idx-1])
+        mesh.update(vertices=verts,uvs=uv,triangles=tri,hull=0)
+       deform=anim['attachments']['default'].setdefault('head',{'head':{'deform':[]}})['head']['deform']
+       offset=[]
+       for index in range(42):
+        u,v=index%7/6,(index//7)/5
+        weight=(1-E((u-.1)/.39))*E(v/.7)
+        offset.extend([weight*(4*sin(t-2*v)-12*strike+84*fall),weight*(8*sin(t-2*v)+18*strike-39*fall)])
+       deform.append(dict(time=f/50,vertices=offset))
+     sh=chest+rot(30 if i else -32,67,lean)
+     A=(12 if i else -14)+(24*q*(1 if i else -1) if walk else h*2)
+     B=A+23
+     W=47 if wolf else -21
+     if i:A+=-48*strike+27*wind+48*kneel;B=A+30-43*fall
+     if i and die:A=A*(1-fall)+116*fall;B=B*(1-fall)+85*fall
+     if not i:
+      if wolf:A+=71;B+=83;W-=8*h if walk else 2*h
+      A+=(68 if wolf else -28)*wind+(4 if wolf else 78)*strike+42*kneel
+      B+=(73 if wolf else 24)*wind+(-13 if wolf else 70)*strike+22*kneel
+      W+=(77 if wolf else 146)*wind+(-91 if wolf else 4)*strike
+      if wolf and skill:
+       A+=8*wind;B+=5*wind;W-=5*wind
+      if skill and not wolf:
+       W+=112*pulse(30,39,40,48);B-=47*pulse(30,38,39,48)
+      if die:
+       A=A*(1-fall)+47*fall;B=B*(1-kneel)+59*kneel-14*fall;W=W*(1-kneel)-12*kneel+12*fall
+     # Per-weapon shoulder, elbow and grip poses, expressed in world angles.
+     if not die:
+      if i:
+       A=18+6*h-44*strike+24*wind;B=(122 if n==52 else 49)+4*h+25*wind-42*strike
+       if n==56:A+=39*strike;B+=72*strike
+       if walk:A+=16*cos(t);B+=14*cos(t)
+      else:
+       A,B,W={52:(-17,10,-28),56:(32,95,0),59:(58,88,48)}[n]
+       A+=h*2;B+=h*3
+       if walk:A-=10*cos(t);B-=8*cos(t);W+=3*cos(t)
+       poses={
+        52:[(18,67,33,78,91,-12),(-33,12,3,89,95,3),(-21,39,67,83,91,1),(45,115,87,40,56,-36),(3,67,48,94,117,75),(68,124,96,46,47,-33)],
+        56:[(9,75,-9,62,88,14),(32,112,5,48,66,-18),(18,76,0,65,114,15),(13,92,0,36,139,3),(52,129,11,66,83,-25),(63,132,12,32,58,-9)],
+        59:[(81,116,103,49,51,-38),(8,47,74,85,97,10),(85,119,102,54,62,-46),(28,70,86,8,33,24),(12,21,4,71,76,-14),(67,126,108,42,57,-42)]}
+       a0,b0,w0,a1,b1,w1=poses[n][move]
+       A+=(a0-A)*wind+(a1-A)*strike
+       B+=(b0-B)*wind+(b1-B)*strike
+       W+=(w0-W)*wind+(w1-W)*strike
+       sh+=rot(14*strike,8*wind-5*strike,lean)
+       if skill and move==5:
+        recoil=pulse(42,50,51,60)
+        A+=32*recoil;B+=55*recoil;W+=(113 if not herb else 20)*recoil
+     elif herb:W=-49*fall
+     elbow=sh+rot(0,-53,A)
+     wrist=elbow+rot(0,-37,B)
+     palm=B if i else B+max(-23,min(23,(W+54-B)*.4))
+     hand=wrist+rot(0,-15,palm)
+     arm,fist='arm'+str(i),'fist'+str(i)
+     bone(arm,'body',sh,A);bone(fist,arm,elbow,B)
+     slot(arm,'arm',68 if wolf else 49,78,.5,.24)
+     slot(fist,'sleeve',55 if wolf else 36,49,.5,.16)
+     palmName='palm'+str(i)
+     bone(palmName,fist,hand,palm)
+     if not i:
+      release=ease(41,56) if die else 0
+      grip=hand*(1-release)+complex(53,53 if wolf else 16)*release
+      if herb:grip+=complex(4+22*release,38+4*h-15*release)
+      bone('grip',palmName,grip,W);slot('grip','weapon',187 if wolf else 76 if herb else 212,78 if wolf else 70 if herb else 39,.5 if herb else .15,.5)
+      impact=grip if herb else grip+rot(122 if wolf else 151,0,W)
+     slot(palmName,'fist',54 if wolf else 34,37 if wolf else 31,.51,.55)
+   for j in range(21):
+    k='fx_'+str(j);point=0j;v=0;ang=0;size=86;part='flare';sx=sy=1
+    u=E((f-hit)/23);burst=pulse(hit-3,hit+2,hit+4,hit+18) if on else 0
+    center=complex(195,137) if n==52 else complex(170,114) if herb else complex(186,25)
+    if j==0:
+     size=144;v=.77*wind;point=impact
+    elif j<4:
+     part='arc' if n==52 else 'flare' if herb else 'shock'
+     size=204;point=center;v=burst if j==1 else 0
+     if n==52:
+      ang=[-20,0,12,-75,0,-41][move];sx=.77
+      if move in (1,2):sy=.28;point+=complex(u*91,12*j);v=burst*(1-.25*j)
+      if move==3:point=complex(48,56+j*37);sy=.35;sx=1.63;ang=-90+180*(j%2);v=burst
+      if move==4:v=0
+      if move==5 and j==2:v=pulse(53,59,61,73);ang=42
+     elif herb:
+      point=center+complex(44*(j-2),20*j);sx=sy=.58;v=burst*.44
+      if move==3:point=complex(0,164);sx=sy=1.2+.28*j;v=.37*burst
+     else:
+      sy=.19;sx=.38+1.23*u;point+=complex(0,11*j);v=burst/j
+      if move in (1,3,4):point=complex(152+78*u,134);sx=.25;sy=.6+.16*j
+      if move==5 and j==2:v=pulse(56,60,63,75)
+    elif j<12:
+     i=j-4
+     part='ray' if n==52 else 'flameV' if herb else 'dust'
+     size=102 if not wolf else 24;w=E((f-hit-1-i%4)/19)
+     v=sin(pi*w) if on else 0
+     if n==52:
+      ang=22*i-77;point=center+rot(29+w*121,0,ang);sy=.11
+      if move==4:
+       ang=-90;point=complex(31+39*i,361-293*w);sx=1.8;sy=.18
+     elif herb:
+      ang=-85 if move in (0,4) else 0;sx=.48;sy=.86
+      point=complex(125+150*w,100+15*i) if move in (0,4) else complex(50+33*i,49+118*sin(pi*w))
+      if move==3:point=rot(128,0,i*45+90*w)+145j
+      if move==5:sy=2.2;point=complex(18+i*39,111)
+     else:
+      ang=91*i+w*143;point=center+complex((i-3.5)*w*46,sin(pi*w)*(66+23*(i%4)))
+      if move==3:point=complex(-i*19+80,20+40*w)
+    else:
+     i=j-12;size=38
+     v=wind*.82;point=impact+rot(78-58*wind,0,40*i+f*6)
+     if die:
+      w=E((f-40-i)/30);point=complex(-110+28*i,21+w*(61 if not wolf else 21));v=.62*sin(pi*w)
+     if herb and not die and not on:
+      w=(f/N+i/9)%1;v=.32*sin(pi*w);point=impact+complex(13*sin(i+t),20+74*w)
+    if f==N and action in ('Idle','Move'):
+     for seq in [*anim['bones'][k].values(),anim['slots'][k]['alpha']]:seq.append(dict(seq[0],time=N/50))
+     continue
+    bone(k,'root',point,ang);slot(k,part,size,size,alpha=v)
+    anim['bones'][k].setdefault('scale',[]).append(dict(time=f/50,x=sx,y=sy))
+ # Split continuous skill at an identical sampled pose.
+ def segment(x,start,end):
+  if isinstance(x,dict):return {a:segment(b,start,end) for a,b in x.items()}
+  return [dict(frame,time=round(frame['time']-start/50,4)) for frame in x if start<=round(frame['time']*50)<=end]
+ for i in range(1,5):
+  name='Skill'+str(i);clip=r['animations'].pop(name);qa.pop(name)
+  for suffix,start,end in [('Gong',0,28),('Tung',28,80)]:
+   k=f'S{i}_{suffix}';r['animations'][k]=segment(clip,start,end);qa[k]=dict(duration=(end-start)/50,loop=False,mode='spine')
+ (out/'rig.json').write_text(json.dumps(r,separators=(',',':')))
+ for k in qa:shutil.rmtree(out/k,ignore_errors=True)
+ render(out,out,qa,ss=2,camera=.75)
+if __name__=='__main__':run(int(sys.argv[1]))
